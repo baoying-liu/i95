@@ -217,11 +217,19 @@ function paintRoute() {
   plan.route.forEach((line, i) => {
     const on = !selectedDay || days[i] === selectedDay;
     const k = passed();
-    if (on && k >= 0) {
+    const geo = progress?.projection;
+    if (on && (k >= 0 || geo)) {
       const last = stops[k],
         day = days[i];
-      let upto = last.d > day ? line.length - 1 : 0;
-      if (last.d === day) {
+      let upto = (geo?.day ?? last?.d) > day ? line.length - 1 : 0;
+      if (geo && day === geo.day) {
+        upto = geo.segment;
+        line = [
+          ...line.slice(0, upto),
+          [geo.pt.lat, geo.pt.lng],
+          ...line.slice(upto),
+        ];
+      } else if (!geo && last.d === day) {
         let dist = Infinity;
         line.forEach((q, j) => {
           const offset = L.latLng(q).distanceTo(last);
@@ -732,6 +740,7 @@ function nearest(p) {
   let min = Infinity,
     pt = null,
     day,
+    segment,
     cos = Math.cos((p.lat * Math.PI) / 180);
   plan.route.forEach((a, j) => {
     for (let i = 1; i < a.length; i++) {
@@ -752,10 +761,11 @@ function nearest(p) {
         min = dist;
         pt = q;
         day = days[j];
+        segment = i;
       }
     }
   });
-  return { pt, day, min };
+  return { pt, day, min, segment };
 }
 function showMe(point, txt, accuracy, preserve = false) {
   if (!plan) return;
@@ -937,7 +947,20 @@ function drawStatus() {
   else if (phase === "finished") info.push("本次行程已结束");
   else if (upcoming)
     info.push("下一站预计 " + label(upcoming) + " " + arrivalDate(upcoming));
-  if (k >= 0 && phase !== "finished") {
+  if (progress?.projection && phase !== "finished") {
+    const { pt, day, segment } = progress.projection;
+    const path = [
+      pt,
+      ...plan.route[days.indexOf(day)].slice(segment),
+      ...plan.route.slice(days.indexOf(day) + 1).flat(),
+    ];
+    let remaining = 0;
+    for (let i = 1; i < path.length; i++)
+      remaining += L.latLng(path[i - 1]).distanceTo(path[i]);
+    info.push(
+      "距终点约 " + Math.round(remaining / 1609.344) + " mi（按公开路线）",
+    );
+  } else if (k >= 0 && phase !== "finished") {
     const line = plan.route.flat();
     let nearest = 0,
       dist = Infinity;
@@ -964,7 +987,11 @@ function drawStatus() {
     (t) => Date.now() - t > (config.delayMinutes || 15) * 60000,
   );
   if (aged) info.push("数据可能延迟");
-  if (etaState.status === "expired" || liveStatus.includes("失效"))
+  if (
+    etaState.status === "expired" ||
+    liveStatus.includes("失效") ||
+    config.expired
+  )
     info.push("实时数据已失效");
   const box = $("tripStatus");
   box.hidden = !info.length;
@@ -991,6 +1018,10 @@ function setProgress(v) {
           : null;
     if (pt && phase !== "overnight" && phase !== "finished") {
       progress = { s: geo ? null : s, pt, at: f.updated, until: f.expires };
+      if (geo) {
+        const projected = nearest(L.latLng(pt));
+        if (projected.min < 12000) progress.projection = projected;
+      }
       lastPosition = f.updated;
       liveStatus = geo
         ? v.mode === "blur"
@@ -1256,6 +1287,7 @@ async function sync(force = false) {
       if (!valid(p) || (plan && p.revision < plan.revision))
         throw Error("plan");
       const changed = !plan || p.revision !== plan.revision;
+      cfg.expired = bundle.expired === true;
       config = cfg;
       if (changed) {
         lastPosition = highWater = -Infinity;
