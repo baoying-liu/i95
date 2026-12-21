@@ -20,9 +20,10 @@
     />
     <link rel="icon" href="icon.svg" />
     <link rel="stylesheet" href="lib/leaf.css" />
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="style.css?v=eta1" />
     <script src="lib/leaf.js" defer></script>
-    <script src="main.js" defer></script>
+    <script src="eta.js?v=1" defer></script>
+    <script src="main.js?v=eta1" defer></script>
   </head>
   <body>
     <header>
@@ -63,7 +64,7 @@
         <div class="controls">
           <div class="row">
             <h2>沿途停靠</h2>
-            <small>美东时间 · 预计</small
+            <small id="timeMode">美东时间 · 计划</small
             ><button id="search" aria-label="搜索城市">
               <b data-i="search"></b>
             </button>

@@ -262,11 +262,12 @@ function paintPins() {
     let terminal = priority(s) === 1 || s === stops[0] || s === stops.at(-1),
       side = "",
       name = label(s),
-      time = (s.ev ? "≈" : "") + s.t;
+      time = (s.ev ? "≈" : "") + (currentEstimate(s)?.short ?? s.t);
     if (s.state === "DC" && mobile()) name = "DC";
     if (!s.ev || z >= 6 || s.id === selected || selectedDay || query) {
       const width =
-        name.length * (mobile() ? 6.2 : 7.4) + (!mobile() || z > 5.7 ? 55 : 12);
+        name.length * (mobile() ? 6.2 : 7.4) +
+        (!mobile() || z > 5.7 ? 55 + Math.max(0, time.length - 5) * 6 : 12);
       const left = [
         "port-orange",
         "savannah",
@@ -348,6 +349,124 @@ function dates() {
     $("dates").append(btn);
   });
 }
+let etaState = RoamlineETA.read({ active: false }),
+  lastEta = 0,
+  highWater = -Infinity;
+function currentEstimate(s) {
+  return etaState.expires > Date.now() ? etaState.byId.get(s.id) : undefined;
+}
+function arrivalTime(s) {
+  const a = currentEstimate(s);
+  if (!a) return esc(s.t);
+  return (
+    (a.changedDay ? '<span class="newDate">' + a.date + "</span>" : "") +
+    a.time +
+    (a.minutes
+      ? '<span class="original" aria-label="原计划 ' +
+        esc(s.t) +
+        '">' +
+        esc(s.t) +
+        "</span>"
+      : "")
+  );
+}
+function tag(s) {
+  const a = currentEstimate(s);
+  return a
+    ? '<span class="etaTag ' + a.tone + '">预计 · ' + a.text + "</span>"
+    : "";
+}
+function arrivalDate(s) {
+  const a = currentEstimate(s);
+  return a ? a.date + " " + a.time : md(s.d) + " " + s.t;
+}
+function etaDetail(s) {
+  const a = currentEstimate(s);
+  if (!a)
+    return etaState.status === "active"
+      ? "<p>本站暂未收到更新，显示原计划。</p>"
+      : "";
+  return (
+    '<div class="etaBox ' +
+    a.tone +
+    '"><strong>最新预计 ' +
+    arrivalDate(s) +
+    " · " +
+    a.text +
+    "</strong><small>美东时间 · " +
+    esc(eastern(etaState.updated)) +
+    " 更新</small></div>"
+  );
+}
+function etaSummary() {
+  const reason = {
+    off: "暂未开启实时预计时间",
+    offline: "暂时无法获取预计时间",
+    expired: "上次预计时间已过期",
+    empty: "暂无新的预计时间",
+    mismatch: "预计时间与当前行程版本不匹配",
+    invalid: "预计时间数据无效",
+    old: "收到较早的预计时间",
+  };
+  const active = etaState.status === "active";
+  return (
+    '<div class="etaBox"><strong>预计到达时间</strong>' +
+    (active
+      ? etaState.byId.size +
+        " 站已更新 · " +
+        esc(eastern(etaState.updated)) +
+        "<small>早晚差按原计划计算。未标注的站点仍显示计划时间。日期筛选按原计划分组。</small>"
+      : reason[etaState.status] + "，当前显示原计划。") +
+    "</div>"
+  );
+}
+function closestText(s) {
+  return (
+    label(s) +
+    " · " +
+    (currentEstimate(s) ? "最新预计 " : "计划 ") +
+    arrivalDate(s)
+  );
+}
+function arrivalHeader() {
+  const active = etaState.status === "active";
+  $("liveText").textContent = active
+    ? "到站更新"
+    : progress
+      ? "进度已更新"
+      : "行程动态";
+  $("live").classList.toggle("on", !!progress || active);
+  $("timeMode").textContent = active ? "美东 · 实时预计" : "美东时间 · 计划";
+  $("timeMode").classList.toggle("active", active);
+  if ($("showLive") && $("detail").open) liveBody();
+}
+function setEstimates(next) {
+  if (next.updated < highWater) {
+    if (etaState.expires > Date.now()) return;
+    next = { status: "old", byId: new Map() };
+  }
+  if (next.updated) highWater = next.updated;
+  const redraw = etaState.byId.size || next.byId.size;
+  etaState = next;
+  arrivalHeader();
+  if (!redraw) return;
+  // Patch the visible times in place so an update never resets a visitor's scroll or focus.
+  for (const s of stops) {
+    const row = $("to-" + s.id);
+    if (row) {
+      row.querySelector("time").innerHTML = arrivalTime(s);
+      row.querySelector(".etaCell").innerHTML = tag(s);
+    }
+    if ($("closest")?.dataset.stop === s.id)
+      $("closest").textContent = closestText(s);
+    if ($("etaDetail")?.dataset.stop === s.id) {
+      $("etaDetail").innerHTML = etaDetail(s);
+      $("copyMsg").textContent = "复制同行私信";
+    }
+  }
+  paintPins();
+}
+
 function events() {
   let list = $("list");
   list.replaceChildren();
@@ -379,14 +498,16 @@ function events() {
         (s.id === selected ? " sel" : "");
       b.innerHTML =
         "<time>" +
-        esc(s.t) +
+        arrivalTime(s) +
         '</time><span class="mark"></span><span class="main"><strong>' +
         esc(s.city) +
         "<em>" +
         esc(s.state) +
         "</em></strong><small>" +
         esc(s.say) +
-        "</small></span>" +
+        '</small><span class="etaCell">' +
+        tag(s) +
+        "</span></span>" +
         (s.photo
           ? '<img loading="lazy" src="img/' + s.photo + '.jpg" alt="">'
           : '<span class="placeholder">' +
@@ -485,13 +606,19 @@ function choose(s, info) {
     "<h2>" +
       esc(label(s)) +
       '</h2><div class="time">' +
+      "原计划 " +
       esc(t) +
+      '</div><div id="etaDetail" aria-live="polite" data-stop="' +
+      s.id +
+      '">' +
+      etaDetail(s) +
       "</div><small>" +
       esc(s.cn) +
       " · " +
       esc(s.state) +
       (s.ev ? " · 预计补电" : " · 计划停靠") +
       "</small>" +
+      (s.details.length ? '<div class="eventTitle">计划安排</div>' : "") +
       s.details
         .map(
           ([t, w, k]) =>
@@ -517,12 +644,11 @@ function choose(s, info) {
   $("copyMsg").onclick = async () => {
     if (
       await copy(
-        "你好！我想 " +
-          md(s.d) +
-          " 在 " +
+        "你好！我想在 " +
           label(s) +
-          " 附近搭一段，看到计划大约 " +
-          s.t +
+          " 附近搭一段，看到" +
+          (currentEstimate(s) ? "最新预计 " : "计划 ") +
+          arrivalDate(s) +
           " 到。方便聊聊在哪里碰头吗？",
       )
     )
@@ -650,13 +776,10 @@ function showMe(point, txt, accuracy) {
       "<br>最近" +
       (near.ev ? "预计充电点" : "计划站") +
       ' <button class="link" id="closest">' +
-      esc(label(near)) +
-      " · " +
-      md(near.d) +
-      " " +
-      esc(near.t) +
+      esc(closestText(near)) +
       "</button>",
   );
+  $("closest").dataset.stop = near.id;
   $("closest").onclick = () => choose(near, true);
   map.fitBounds(L.latLngBounds([ll, pt, near]), {
     paddingTopLeft: [49, 67],
@@ -746,9 +869,7 @@ function setProgress(v) {
       "driver",
     );
   } else liveStatus = "位置已过期或与当前行程不匹配";
-  $("liveText").textContent = progress ? "进度已更新" : "行程动态";
-  $("live").classList.toggle("on", !!progress);
-  if ($("showLive")) liveBody();
+  arrivalHeader();
 }
 const eastern = (ts) =>
   new Date(ts).toLocaleString("zh-CN", {
@@ -761,7 +882,9 @@ const eastern = (ts) =>
   });
 function liveBody() {
   $("body").innerHTML =
-    '<h2 id="showLive">行程动态</h2><p><b>' +
+    '<h2 id="showLive">行程动态</h2>' +
+    etaSummary() +
+    "<p>车主位置 · <b>" +
     esc(liveStatus) +
     "</b></p>" +
     (progress
@@ -855,54 +978,87 @@ function apply(p) {
   const [y, m, d] = p.returnDate.split("-");
   $("south").textContent =
     Number(m) + " 月 " + Number(d) + " 日 · 从 DC 往南开";
-  setProgress(null);
   search(false);
   if (me) showMe(me.ll, me.txt, me.accuracy);
   if (old) toast("行程已更新，请核对新的停靠时间");
 }
-async function sync(force = false) {
-  if (busy) return;
-  busy = true;
+async function pollPlan(force) {
+  if (!force && Date.now() - lastOk < 60000) return;
+  lastOk = Date.now();
   try {
-    if (force || Date.now() - lastOk >= 60000) {
-      const cfg = await allJSON("./config.json");
-      const p = await allJSON(cfg.planURL);
-      if (!valid(p) || (plan && p.revision < plan.revision))
-        throw Error("bad plan");
-      config = cfg;
-      if (!plan || p.revision !== plan.revision) apply(p);
-      else if (force) toast("已是最新行程");
-      lastOk = Date.now();
-      offline = false;
-      $("notice").hidden = true;
+    const cfg = await allJSON("./config.json");
+    const p = await allJSON(cfg.planURL);
+    if (!valid(p) || (plan && p.revision < plan.revision))
+      throw Error("bad plan");
+    const changed = !plan || p.revision !== plan.revision;
+    const resetETA = changed || cfg.etaURL !== config.etaURL;
+    const resetProgress = changed || cfg.progressURL !== config.progressURL;
+    config = cfg;
+    if (changed) apply(p);
+    if (resetETA) {
+      highWater = -Infinity;
+      lastEta = 0;
+      setEstimates(RoamlineETA.read({ active: false }));
     }
-    if (
-      config.progressURL &&
-      (force ||
-        Date.now() - lastLive >=
-          Math.max(15000, Number(config.refreshSeconds || 60) * 1000 - 1000))
-    ) {
-      lastLive = Date.now();
-      try {
-        setProgress(await allJSON(config.progressURL));
-      } catch {
-        setProgress(null);
-      }
-    } else if (!config.progressURL) setProgress(null);
-  } catch (e) {
+    if (resetProgress) {
+      lastLive = 0;
+      setProgress(null);
+    }
+    offline = false;
+    $("notice").hidden = true;
+  } catch {
     offline = true;
     $("notice").hidden = false;
     $("notice").textContent = plan
-      ? "暂未取得更新，仍显示上次加载的计划。"
+      ? "暂未取得行程更新，仍显示上次加载的计划。"
       : "未能载入行程，请检查网络后点击下方「检查行程更新」。";
     if (!plan) $("list").replaceChildren();
-    if (force) toast("更新失败，请稍后重试");
+  }
+}
+async function sync(force = false) {
+  if (busy) return busy;
+  busy = (async () => {
+    await pollPlan(force);
+    if (!plan) return;
+    const interval = Math.max(15, Number(config.refreshSeconds) || 60) * 1000;
+    const jobs = [];
+    if (config.progressURL && (force || Date.now() - lastLive >= interval)) {
+      lastLive = Date.now();
+      jobs.push(
+        allJSON(config.progressURL)
+          .catch(() => null)
+          .then(setProgress),
+      );
+    }
+    if (config.etaURL && (force || Date.now() - lastEta >= interval)) {
+      lastEta = Date.now();
+      jobs.push(
+        allJSON(config.etaURL)
+          .catch(() => null)
+          .then((v) => setEstimates(RoamlineETA.read(v, plan))),
+      );
+    }
+    await Promise.all(jobs);
+  })();
+  try {
+    await busy;
   } finally {
     busy = false;
   }
 }
-$("update").onclick = () => sync(true);
+$("update").onclick = async () => {
+  await sync(true);
+  toast(
+    offline
+      ? "暂未取得最新行程"
+      : etaState.status === "active"
+        ? "已更新预计到达时间"
+        : "已检查行程，当前显示计划时间",
+  );
+};
 function expire() {
+  if (etaState.expires <= Date.now())
+    setEstimates({ status: "expired", byId: new Map() });
   if (
     progress &&
     (progress.until <= Date.now() || Date.now() - progress.at >= 900000)
@@ -912,7 +1068,7 @@ function expire() {
 setInterval(() => {
   expire();
   if (!document.hidden) sync();
-}, 5000);
+}, 1000);
 document.addEventListener("visibilitychange", () => {
   expire();
   if (!document.hidden) sync();

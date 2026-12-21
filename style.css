@@ -903,3 +903,75 @@ figcaption {
     bottom: 26px;
   }
 }
+
+/* Arrival estimates remain separate from the underlying schedule. */
+.item time .original {
+  display: block;
+  color: #697770;
+  font-size: 11px;
+  font-weight: 450;
+  text-decoration: line-through;
+}
+.item time .newDate {
+  display: block;
+  font-size: 11px;
+}
+.etaTag {
+  display: inline-block;
+  vertical-align: middle;
+  line-height: 1.5;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 6px;
+  margin: 3px 0 0;
+}
+.etaTag.late,
+.etaBox.late {
+  background: #fff0df;
+  color: #964216;
+}
+.etaTag.early,
+.etaBox.early {
+  background: #e2f2fc;
+  color: #135782;
+}
+.etaTag.ontime,
+.etaBox.ontime {
+  background: #e4f4e9;
+  color: #075745;
+}
+#timeMode.active {
+  color: var(--pine);
+  font-weight: 650;
+}
+.etaBox {
+  padding: 11px 13px;
+  background: #f0f4ed;
+  color: #425a50;
+  border-radius: 12px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+.etaBox strong {
+  display: block;
+  font-size: 17px;
+}
+.etaBox small {
+  color: inherit;
+  display: block;
+  margin-top: 4px;
+}
+#body .time {
+  margin-bottom: 6px;
+}
+#body .eventTitle {
+  margin-top: 19px;
+  font-weight: 650;
+  font-size: 13px;
+  color: var(--sub);
+}
+#body .eventTitle + .event {
+  margin-top: 5px;
+}
