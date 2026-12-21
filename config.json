@@ -1,6 +1,9 @@
 {
-  "planURL": "./plan.json",
-  "progressURL": null,
-  "etaURL": "./eta.json",
-  "refreshSeconds": 60
+  "apiBase": "https://roamline-i95.codex-sync-19521cce.workers.dev/api/trips",
+  "planURL": "https://roamline-i95.codex-sync-19521cce.workers.dev/api/trips/i95-2026/plan",
+  "progressURL": "https://roamline-i95.codex-sync-19521cce.workers.dev/api/trips/i95-2026/progress",
+  "etaURL": "https://roamline-i95.codex-sync-19521cce.workers.dev/api/trips/i95-2026/eta",
+  "refreshSeconds": 60,
+  "delayMinutes": 15,
+  "ttlMinutes": 25
 }

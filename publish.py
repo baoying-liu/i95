@@ -1,8 +1,6 @@
-"""Check a public itinerary and optionally update just plan.json using the owner's gh login."""
-import argparse,base64,datetime as dt,json,math,pathlib,re,subprocess,sys
-from zoneinfo import ZoneInfo
-REPO='baoying-liu/i95'
-PATH='repos/'+REPO+'/contents/plan.json'
+"""Validate an already redacted i95-2026 plan. For publication use the authenticated Roamline app."""
+import http.client,subprocess,uuid
+import argparse,datetime as dt,json,math,pathlib,re,sys
 def require(ok,why):
     if not ok: raise ValueError(why)
 def point(q):
@@ -31,23 +29,30 @@ def validate(p):
     require(min(days)==start.day and len(days)<=6 and len(days)==len(p['route']),'每日路线数量与日期不符')
     require(all(type(a)==list and 2<=len(a)<=20000 and all(point(q) for q in a) for a in p['route']),'公开路线坐标有误')
     require(not re.search(r'(?i)\b(?:apt|suite|unit|token|airbnb|password|cabin|campsite)\b|门牌|房号|小木屋|住址|密码|车牌|https?://',json.dumps(p,ensure_ascii=False)),'疑似含私人内容或外链，请先检查')
-def gh(*args,body=None):
-    return json.loads(subprocess.check_output(['gh','api',PATH,*args],input=json.dumps(body).encode() if body else None))
+def publish(p):
+    key=subprocess.check_output(['security','find-generic-password','-a','roamline-i95','-s','dev.baoying.roamline.publisher','-w']).strip().decode()
+    api=http.client.HTTPSConnection('roamline-i95.codex-sync-19521cce.workers.dev',timeout=15)
+    def request(method,part,body=None,**headers):
+        api.request(method,'/api/trips/i95-2026/'+part,body,{
+            'Authorization':'Bearer '+key,'Content-Type':'application/json','User-Agent':'Roamline/1.6',**headers})
+        res=api.getresponse()
+        require(res.status==200,'写入服务返回 '+str(res.status)+'，请核对在线版本及授权')
+        return json.loads(res.read())
+    status=request('GET','status')
+    require(status['enabled'] and status['revision']==p['revision'],'请先获取最新公开版本')
+    p['revision']+=1
+    p['updatedAt']=dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+    result=request('PUT','plan',json.dumps(p,ensure_ascii=False).encode(),
+        **{'If-Match':str(status['sequence']),'X-Request-ID':str(uuid.uuid4())})
+    print('公开版本',result['revision'])
 def main():
     a=argparse.ArgumentParser(description=__doc__)
     a.add_argument('file',type=pathlib.Path)
-    a.add_argument('--publish',action='store_true',help='Publish this already-redacted file to the public website')
+    a.add_argument('--publish',action='store_true',help='Replace the public plan. This also resets live feeds and history.')
     args=a.parse_args()
     p=json.loads(args.file.read_text(encoding='utf8'));validate(p)
     print('公开行程检查通过，共',len(p['stops']),'站。请人工核对所有坐标、路线与文字已脱敏。')
-    if not args.publish:return
-    old=gh(); prev=json.loads(base64.b64decode(old['content']))
-    require(prev['revision']==p['revision'],'在线版本已变动，请基于最新 plan.json 编辑，不要覆盖其他更新')
-    p['revision']+=1;p['updatedAt']=dt.datetime.now(ZoneInfo('America/New_York')).isoformat(timespec='seconds')
-    encoded=base64.b64encode(json.dumps(p,ensure_ascii=False,separators=(',',':')).encode()).decode()
-    require(len(encoded)<1100000,'行程过大，请先简化路线')
-    res=gh('-X','PUT','--input','-',body=dict(message='Update public itinerary v'+str(p['revision']),content=encoded,sha=old['sha'],branch='main'))
-    print('已提交，等待 Pages 部署',res['commit']['html_url'])
+    if args.publish:publish(p)
 if __name__=='__main__':
     try:main()
-    except (ValueError,TypeError,KeyError,OSError,subprocess.CalledProcessError) as ex:sys.exit(str(ex))
+    except (ValueError,TypeError,KeyError,OSError) as ex:sys.exit(str(ex))

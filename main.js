@@ -156,7 +156,7 @@ streets.on("tileerror", () => {
 });
 function drawNames() {
   places.clearLayers();
-  if (map.getZoom() >= 8) {
+  if (map.getZoom() >= 8 && !viewer) {
     if (!map.hasLayer(streets)) streets.addTo(map);
     return;
   }
@@ -216,6 +216,31 @@ function paintRoute() {
   if (!plan) return;
   plan.route.forEach((line, i) => {
     const on = !selectedDay || days[i] === selectedDay;
+    const k = passed();
+    if (on && k >= 0) {
+      const last = stops[k],
+        day = days[i];
+      let upto = last.d > day ? line.length - 1 : 0;
+      if (last.d === day) {
+        let dist = Infinity;
+        line.forEach((q, j) => {
+          const offset = L.latLng(q).distanceTo(last);
+          if (offset < dist) {
+            dist = offset;
+            upto = j;
+          }
+        });
+      }
+      if (upto > 0)
+        L.polyline(line.slice(0, upto + 1), {
+          pane: "route",
+          color: "#187767",
+          weight: 5,
+          interactive: false,
+        }).addTo(lines);
+      line = line.slice(upto);
+      if (line.length < 2) return;
+    }
     for (const [color, weight] of [
       ["#fff", 8],
       [on ? "#eb5933" : "#83988e", 4.5],
@@ -335,7 +360,7 @@ $("expand").onclick = () => {
 };
 new ResizeObserver(() => {
   map.invalidateSize();
-  if (!selected) fit(!!me);
+  if (!selected && !plan) fit(!!me);
   refreshMap();
 }).observe($("geo"));
 function dates() {
@@ -353,7 +378,9 @@ let etaState = RoamlineETA.read({ active: false }),
   lastEta = 0,
   highWater = -Infinity;
 function currentEstimate(s) {
-  return etaState.expires > Date.now() ? etaState.byId.get(s.id) : undefined;
+  return !records.has(s.id) && etaState.expires > Date.now()
+    ? etaState.byId.get(s.id)
+    : undefined;
 }
 function arrivalTime(s) {
   const a = currentEstimate(s);
@@ -371,6 +398,7 @@ function arrivalTime(s) {
   );
 }
 function tag(s) {
+  if (fact(s)) return '<span class="etaTag ontime">' + esc(fact(s)) + "</span>";
   const a = currentEstimate(s);
   return a
     ? '<span class="etaTag ' + a.tone + '">预计 · ' + a.text + "</span>"
@@ -381,6 +409,7 @@ function arrivalDate(s) {
   return a ? a.date + " " + a.time : md(s.d) + " " + s.t;
 }
 function etaDetail(s) {
+  if (fact(s)) return '<div class="etaBox">' + esc(fact(s)) + "</div>";
   const a = currentEstimate(s);
   if (!a)
     return etaState.status === "active"
@@ -393,7 +422,9 @@ function etaDetail(s) {
     arrivalDate(s) +
     " · " +
     a.text +
-    "</strong><small>美东时间 · " +
+    "</strong><small>" +
+    esc(zoneName()) +
+    " · " +
     esc(eastern(etaState.updated)) +
     " 更新</small></div>"
   );
@@ -436,7 +467,7 @@ function arrivalHeader() {
       ? "进度已更新"
       : "行程动态";
   $("live").classList.toggle("on", !!progress || active);
-  $("timeMode").textContent = active ? "美东 · 实时预计" : "美东时间 · 计划";
+  $("timeMode").textContent = zoneName() + (active ? " · 实时预计" : " · 计划");
   $("timeMode").classList.toggle("active", active);
   if ($("showLive") && $("detail").open) liveBody();
 }
@@ -446,7 +477,7 @@ function setEstimates(next) {
     next = { status: "old", byId: new Map() };
   }
   if (next.updated) highWater = next.updated;
-  const redraw = etaState.byId.size || next.byId.size;
+  const redraw = true;
   etaState = next;
   arrivalHeader();
   if (!redraw) return;
@@ -601,7 +632,8 @@ function choose(s, info) {
     " · " +
     s.t +
     (s.end ? " – " + s.end : "") +
-    " 美东时间";
+    " " +
+    zoneName();
   modal(
     "<h2>" +
       esc(label(s)) +
@@ -665,7 +697,10 @@ async function copy(t) {
   }
 }
 $("share").onclick = async () => {
-  let url = location.origin + location.pathname;
+  let url =
+    location.origin +
+    location.pathname +
+    (tripKey === "i95-2026" ? "" : "?trip=" + encodeURIComponent(tripKey));
   if (navigator.share) {
     try {
       await navigator.share({ title: document.title, url });
@@ -722,7 +757,7 @@ function nearest(p) {
   });
   return { pt, day, min };
 }
-function showMe(point, txt, accuracy) {
+function showMe(point, txt, accuracy, preserve = false) {
   if (!plan) return;
   clearMe();
   let ll = L.latLng(point);
@@ -760,8 +795,8 @@ function showMe(point, txt, accuracy) {
     weight: 2,
     interactive: false,
   }).addTo(visitor);
-  if (near.ev) showEV = true;
-  search(false);
+  if (!preserve && near.ev) showEV = true;
+  if (!preserve) search(false);
   result(
     "<strong>" +
       txt +
@@ -781,12 +816,13 @@ function showMe(point, txt, accuracy) {
   );
   $("closest").dataset.stop = near.id;
   $("closest").onclick = () => choose(near, true);
-  map.fitBounds(L.latLngBounds([ll, pt, near]), {
-    paddingTopLeft: [49, 67],
-    paddingBottomRight: [60, Math.min(150, map.getSize().y * 0.39)],
-    maxZoom: 10,
-    animate: false,
-  });
+  if (!preserve)
+    map.fitBounds(L.latLngBounds([ll, pt, near]), {
+      paddingTopLeft: [49, 67],
+      paddingBottomRight: [60, Math.min(150, map.getSize().y * 0.39)],
+      maxZoom: 10,
+      animate: false,
+    });
   paintPins();
 }
 function pick() {
@@ -833,43 +869,162 @@ $("locate").onclick = () => {
     fail();
   }
 };
-// Only public, allow-listed places can be shown as live progress.
+
 let liveStatus = "尚未开启共享",
   busy = false,
   lastOk = 0,
   lastLive = 0;
+let records = new Map(),
+  phase = "",
+  nextDeparture = "",
+  lastPosition = -Infinity;
+const tripKey = new URLSearchParams(location.search).get("trip") || "i95-2026";
+let viewer = new URLSearchParams(location.hash.slice(1)).get("view");
+if (viewer) {
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!/^[A-Za-z0-9_-]{40,96}$/.test(viewer)) viewer = null;
+}
+function fact(s) {
+  const row = records.get(s.id);
+  if (!row) return "";
+  if (row.skipped) return "已跳过";
+  return [
+    row.arrived ? "实到 " + eastern(row.arrived) : "",
+    row.departed ? "已离开 " + eastern(row.departed) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function setHistory(h) {
+  phase = h?.phase || "";
+  nextDeparture = Number.isFinite(RoamlineETA.instant(h?.nextDeparture))
+    ? h.nextDeparture
+    : "";
+  const known = new Set(stops.map((s) => s.id));
+  records = new Map();
+  for (const r of Array.isArray(h?.records) ? h.records : []) {
+    if (
+      known.has(r.stopId) &&
+      (r.skipped === true || r.arrived || r.departed) &&
+      [r.arrived, r.departed]
+        .filter((x) => x != null)
+        .every(
+          (v) =>
+            Number.isFinite(RoamlineETA.instant(v)) &&
+            Date.parse(v) <= Date.now() + 30000,
+        )
+    )
+      records.set(r.stopId, r);
+  }
+}
+function passed() {
+  return stops.reduce((k, s, i) => {
+    const r = records.get(s.id);
+    return r?.arrived || r?.departed || progress?.s?.id === s.id ? i : k;
+  }, -1);
+}
+function drawStatus() {
+  const k = passed(),
+    upcoming = stops.find(
+      (s, i) => i > k && !records.get(s.id)?.skipped && currentEstimate(s),
+    );
+  const info = [];
+  if (phase === "overnight")
+    info.push(
+      "当日行程结束" +
+        (nextDeparture ? " · 下次预计出发 " + eastern(nextDeparture) : ""),
+    );
+  else if (phase === "finished") info.push("本次行程已结束");
+  else if (upcoming)
+    info.push("下一站预计 " + label(upcoming) + " " + arrivalDate(upcoming));
+  if (k >= 0 && phase !== "finished") {
+    const line = plan.route.flat();
+    let nearest = 0,
+      dist = Infinity;
+    line.forEach((q, i) => {
+      const d = L.latLng(q).distanceTo(stops[k]);
+      if (d < dist) {
+        nearest = i;
+        dist = d;
+      }
+    });
+    let remaining = 0;
+    for (let i = nearest + 1; i < line.length; i++)
+      remaining += L.latLng(line[i - 1]).distanceTo(line[i]);
+    info.push(
+      "从 " +
+        label(stops[k]) +
+        " 至终点约 " +
+        Math.round(remaining / 1609.344) +
+        " mi（按公开路线）",
+    );
+  }
+  if (progress) info.push(liveStatus + " · " + eastern(progress.at));
+  const aged = [etaState.updated, progress?.at].some(
+    (t) => Date.now() - t > (config.delayMinutes || 15) * 60000,
+  );
+  if (aged) info.push("数据可能延迟");
+  if (etaState.status === "expired" || liveStatus.includes("失效"))
+    info.push("实时数据已失效");
+  const box = $("tripStatus");
+  box.hidden = !info.length;
+  box.textContent = info.join("　");
+  box.classList.toggle("aged", aged);
+}
 function setProgress(v) {
+  const f = RoamlineETA.freshness(v, plan, Date.now(), config);
+  if (f.updated < lastPosition && progress?.until > Date.now()) return;
   driver.clearLayers();
   progress = null;
-  const now = Date.now(),
-    s = stops.find((x) => x.id === v?.stopId),
-    at = Date.parse(v?.updatedAt),
-    until = Date.parse(v?.expiresAt);
-  if (!config.progressURL || v?.active === false) liveStatus = "尚未开启共享";
-  else if (!v) liveStatus = "暂时无法读取动态";
-  else if (
-    v.version === 1 &&
-    v.tripId === plan.tripId &&
-    v.revision === plan.revision &&
-    v.active === true &&
-    s &&
-    at <= now + 30000 &&
-    now - at < 900000 &&
-    until > now &&
-    until > at &&
-    until - at <= 900000
-  ) {
-    progress = { s, at, until };
-    liveStatus = "最近更新 · " + label(s) + " 附近";
-    layerLabel(
-      s,
-      '<span class="pin driver"></span><span class="place live">车主最近更新</span>',
-      "dot",
-      driver,
-      "driver",
-    );
-  } else liveStatus = "位置已过期或与当前行程不匹配";
+  const s = stops.find((x) => x.id === v?.stopId);
+  if (f.status === "active") {
+    const geo = v.mode === "blur" || (v.mode === "precise" && viewer);
+    const pt =
+      geo &&
+      Number.isFinite(v.lat) &&
+      Number.isFinite(v.lng) &&
+      Math.abs(v.lat) <= 85 &&
+      Math.abs(v.lng) <= 180
+        ? [v.lat, v.lng]
+        : !v.mode || v.mode === "station"
+          ? s
+          : null;
+    if (pt && phase !== "overnight" && phase !== "finished") {
+      progress = { s: geo ? null : s, pt, at: f.updated, until: f.expires };
+      lastPosition = f.updated;
+      liveStatus = geo
+        ? v.mode === "blur"
+          ? "大致位置 · 约 5–10 公里"
+          : "私密位置"
+        : "最近经过 " + label(s);
+      if (v.mode === "blur")
+        L.circle(pt, {
+          radius: 8000,
+          pane: "driver",
+          color: "#785ac0",
+          weight: 1,
+          interactive: false,
+        }).addTo(driver);
+      layerLabel(
+        pt,
+        '<span class="pin driver"></span><span class="place live">' +
+          esc(liveStatus) +
+          "</span>",
+        "dot",
+        driver,
+        "driver",
+      );
+    } else liveStatus = "位置无效";
+  } else
+    liveStatus =
+      f.status === "off"
+        ? "尚未开启共享"
+        : f.status === "offline"
+          ? "暂时无法读取动态"
+          : "位置已失效或版本不匹配";
   arrivalHeader();
+  paintRoute();
+  drawStatus();
 }
 const eastern = (ts) =>
   new Date(ts).toLocaleString("zh-CN", {
@@ -888,9 +1043,11 @@ function liveBody() {
     esc(liveStatus) +
     "</b></p>" +
     (progress
-      ? "<p>美东时间 " +
+      ? "<p>" +
+        esc(zoneName()) +
+        " " +
         esc(eastern(progress.at)) +
-        ' 更新，仅显示所在站点附近。</p><button id="viewLive">查看最近站点</button>'
+        ' 更新</p><button id="viewLive">查看最近进度</button>'
       : "<p>地图展示计划路线。车主未共享位置时，网页不会按时间猜测车辆位置。蓝点只代表你自己的定位或手动选点。</p>") +
     "<p>行程版本 " +
     plan.revision +
@@ -900,8 +1057,8 @@ function liveBody() {
   if (progress)
     $("viewLive").onclick = () => {
       $("detail").close();
-      choose(progress.s, false);
-      map.setView(progress.s, 9);
+      if (progress.s) choose(progress.s, false);
+      map.setView(progress.pt, 9);
     };
   $("reload").onclick = async () => {
     await sync(true);
@@ -919,8 +1076,13 @@ $("live").onclick = () => {
 };
 $("about").onclick = () =>
   modal(
-    '<h2>关于这张路线图</h2><p>时间均为美国东部当地时间。多日自驾计划供约伴参考，充电站根据电量和路况调整。路线按公开地点重新绘制，起终点和休息区域只标到城市附近，请提前私信确认。</p><p>点击「我的位置」后才会请求一次定位。网页在本机计算直线距离，不保存访客坐标，也不把坐标发给车主。点击结果旁的 × 即可清除蓝点。放大到街道级时，OpenStreetMap 会收到可见地图区域的瓦片请求。托管与地图服务可以看到请求 IP。</p><p>底图来自 <a href="https://www.naturalearthdata.com">Natural Earth</a> 和 <a href="https://www.openstreetmap.org/copyright">OpenStreetMap 贡献者</a>。线路由 <a href="https://project-osrm.org/">OSRM</a> 计算，交互地图使用 <a href="https://leafletjs.com/">Leaflet</a>。各站参考照片来自 Wikimedia Commons，作者及许可详见各站详情。</p>',
+    '<h2>关于这张路线图</h2><p>各站时间采用行程标注的时区。多日自驾计划供约伴参考，充电站根据电量和路况调整。路线按公开地点重新绘制，起终点和休息区域只标到城市附近，请提前私信确认。</p><p>点击「我的位置」后才会请求一次定位。网页在本机计算直线距离，不保存访客坐标，也不把坐标发给车主。点击结果旁的 × 即可清除蓝点。放大到街道级时，OpenStreetMap 会收到可见地图区域的瓦片请求。托管与地图服务可以看到请求 IP。</p><p>底图来自 <a href="https://www.naturalearthdata.com">Natural Earth</a> 和 <a href="https://www.openstreetmap.org/copyright">OpenStreetMap 贡献者</a>。初版线路由 <a href="https://project-osrm.org/">OSRM</a> 计算，交互地图使用 <a href="https://leafletjs.com/">Leaflet</a>。各站参考照片来自 Wikimedia Commons，作者及许可详见各站详情。</p>',
   );
+function zoneName() {
+  return !plan || plan.timezone === "America/New_York"
+    ? "美东时间"
+    : plan.timezone;
+}
 function valid(p) {
   const point = (a) =>
     Array.isArray(a) &&
@@ -930,8 +1092,8 @@ function valid(p) {
     Math.abs(a[1]) <= 180;
   return (
     p?.version === 1 &&
-    p.tripId === "i95-2026" &&
-    p.timezone === "America/New_York" &&
+    p.tripId === tripKey &&
+    typeof p.timezone === "string" &&
     Number.isSafeInteger(p.revision) &&
     p.revision > 0 &&
     Number.isFinite(Date.parse(p.updatedAt)) &&
@@ -962,7 +1124,8 @@ function valid(p) {
 }
 function apply(p) {
   const old = !!plan;
-  if (old) $("detail").close();
+  const scroll = $("scroll").scrollTop,
+    detail = $("detail").open && $("etaDetail")?.dataset.stop;
   plan = p;
   stops = p.stops;
   days = [...new Set(stops.map((s) => s.d))];
@@ -970,75 +1133,158 @@ function apply(p) {
     (stops[0].id === "tamarac" ? "南佛州" : label(stops[0])) +
     " → " +
     (stops.at(-1).id === "washington" ? "华盛顿 DC" : label(stops.at(-1)));
+  document.title = $("title").textContent + " · 自驾地图";
   $("subtitle").textContent =
-    "圣诞自驾 · " +
+    (tripKey === "i95-2026" ? "圣诞自驾 · " : "自驾 · ") +
     p.startDate.replaceAll("-", ".") +
     " – " +
     md(days.at(-1)).replace("/", ".");
   const [y, m, d] = p.returnDate.split("-");
   $("south").textContent =
-    Number(m) + " 月 " + Number(d) + " 日 · 从 DC 往南开";
-  search(false);
-  if (me) showMe(me.ll, me.txt, me.accuracy);
+    Number(m) +
+    " 月 " +
+    Number(d) +
+    (tripKey === "i95-2026" ? " 日 · 从 DC 往南开" : " 日 · 预计返程");
+  if (!days.includes(selectedDay)) selectedDay = 0;
+  if (!stops.some((s) => s.id === selected)) selected = "";
+  dates();
+  events();
+  paintRoute();
+  paintPins();
+  if (!old) fit();
+  if (me) showMe(me.ll, me.txt, me.accuracy, true);
+  if (detail) {
+    const match = markers().find((s) => s.id === detail);
+    if (match) {
+      const pos = $("detail").scrollTop;
+      choose(match, true);
+      $("detail").scrollTop = pos;
+    } else $("detail").close();
+  }
+  $("scroll").scrollTop = scroll;
   if (old) toast("行程已更新，请核对新的停靠时间");
 }
-async function pollPlan(force) {
-  if (!force && Date.now() - lastOk < 60000) return;
-  lastOk = Date.now();
-  try {
-    const cfg = await allJSON("./config.json");
-    const p = await allJSON(cfg.planURL);
-    if (!valid(p) || (plan && p.revision < plan.revision))
-      throw Error("bad plan");
-    const changed = !plan || p.revision !== plan.revision;
-    const resetETA = changed || cfg.etaURL !== config.etaURL;
-    const resetProgress = changed || cfg.progressURL !== config.progressURL;
-    config = cfg;
-    if (changed) apply(p);
-    if (resetETA) {
-      highWater = -Infinity;
-      lastEta = 0;
-      setEstimates(RoamlineETA.read({ active: false }));
-    }
-    if (resetProgress) {
-      lastLive = 0;
-      setProgress(null);
-    }
-    offline = false;
-    $("notice").hidden = true;
-  } catch {
-    offline = true;
-    $("notice").hidden = false;
-    $("notice").textContent = plan
-      ? "暂未取得行程更新，仍显示上次加载的计划。"
-      : "未能载入行程，请检查网络后点击下方「检查行程更新」。";
-    if (!plan) $("list").replaceChildren();
-  }
+
+function removeTrip() {
+  if ($("detail").open) $("detail").close();
+  if ($("detail").open) $("detail").close();
+  $("timeMode").textContent = "未共享";
+  $("south").textContent = "";
+  plan = null;
+  stops = [];
+  days = [];
+  selectedDay = 0;
+  selected = "";
+  progress = null;
+  setHistory(null);
+  driver.clearLayers();
+  lines.clearLayers();
+  pins.clearLayers();
+  clearMe();
+  $("dates").replaceChildren();
+  $("list").replaceChildren();
+  $("tripStatus").hidden = true;
+  $("title").textContent = "行程未公开";
+  $("subtitle").textContent = "";
+  $("liveText").textContent = "行程动态";
+  $("notice").hidden = false;
+  $("notice").textContent = "该行程未发布或已停止共享。";
 }
 async function sync(force = false) {
   if (busy) return busy;
+  const now = Date.now();
+  if (
+    !force &&
+    now - lastOk < Math.max(15, Number(config.refreshSeconds) || 60) * 1000
+  )
+    return;
+  lastOk = now;
   busy = (async () => {
-    await pollPlan(force);
-    if (!plan) return;
-    const interval = Math.max(15, Number(config.refreshSeconds) || 60) * 1000;
-    const jobs = [];
-    if (config.progressURL && (force || Date.now() - lastLive >= interval)) {
-      lastLive = Date.now();
-      jobs.push(
-        allJSON(config.progressURL)
-          .catch(() => null)
-          .then(setProgress),
-      );
+    try {
+      const cfg = await allJSON("./config.json");
+      if (!/^[a-z0-9-]{1,64}$/.test(tripKey)) throw Error("trip");
+      let bundle;
+      if (cfg.apiBase) {
+        const base = cfg.apiBase.replace(/\/$/, "") + "/" + tripKey + "/";
+        if (
+          !base.startsWith("https://") &&
+          !base.startsWith("http://127.0.0.1:")
+        )
+          throw Error("scheme");
+        cfg.planURL = base + "plan";
+        cfg.progressURL = base + "progress";
+        cfg.etaURL = base + "eta";
+        const r = await fetch(base + "bundle", {
+          cache: "no-store",
+          credentials: "omit",
+          redirect: "error",
+          signal: AbortSignal.timeout(13000),
+        });
+        if (r.status === 410 || r.status === 404) {
+          removeTrip();
+          return;
+        }
+        if (!r.ok) throw Error("offline");
+        bundle = await r.json();
+        if (viewer) {
+          const r = await fetch(base + "private", {
+            headers: { "X-View": viewer },
+            cache: "no-store",
+            redirect: "error",
+            credentials: "omit",
+            signal: AbortSignal.timeout(12000),
+          });
+          if (r.status === 403) {
+            viewer = null;
+            toast("私密授权已失效");
+          }
+          if (r.ok) bundle.progress = await r.json();
+        } else if (bundle.progress?.mode === "precise") bundle.progress = null;
+      } else {
+        if (tripKey !== "i95-2026") {
+          removeTrip();
+          return;
+        }
+        const [p, e, g, h] = await Promise.all(
+          [cfg.planURL, cfg.etaURL, cfg.progressURL, cfg.historyURL].map((u) =>
+            u ? allJSON(u).catch(() => null) : { active: false },
+          ),
+        );
+        bundle = { plan: p, eta: e, progress: g, history: h };
+      }
+      const p = bundle.plan;
+      if (!valid(p) || (plan && p.revision < plan.revision))
+        throw Error("plan");
+      const changed = !plan || p.revision !== plan.revision;
+      config = cfg;
+      if (changed) {
+        lastPosition = highWater = -Infinity;
+        progress = null;
+        etaState = RoamlineETA.read({ active: false });
+        setHistory(null);
+        apply(p);
+      }
+      const saved = $("scroll").scrollTop;
+      setHistory(bundle.history);
+      setEstimates(RoamlineETA.read(bundle.eta, p, Date.now(), cfg));
+      setProgress(bundle.progress);
+      events();
+      paintPins();
+      $("scroll").scrollTop = saved;
+      offline = false;
+      $("notice").hidden = true;
+    } catch {
+      offline = true;
+      $("notice").hidden = false;
+      $("notice").textContent = plan
+        ? "暂未取得行程更新，显示上次加载的计划。"
+        : "未能载入行程，请检查网络后点击「检查行程更新」。";
+      if (plan) {
+        setProgress(null);
+        setEstimates(RoamlineETA.read(null));
+        drawStatus();
+      } else $("list").replaceChildren();
     }
-    if (config.etaURL && (force || Date.now() - lastEta >= interval)) {
-      lastEta = Date.now();
-      jobs.push(
-        allJSON(config.etaURL)
-          .catch(() => null)
-          .then((v) => setEstimates(RoamlineETA.read(v, plan))),
-      );
-    }
-    await Promise.all(jobs);
   })();
   try {
     await busy;
@@ -1057,13 +1303,17 @@ $("update").onclick = async () => {
   );
 };
 function expire() {
+  if (!plan) return;
   if (etaState.expires <= Date.now())
     setEstimates({ status: "expired", byId: new Map() });
-  if (
-    progress &&
-    (progress.until <= Date.now() || Date.now() - progress.at >= 900000)
-  )
-    setProgress({});
+  if (progress?.until <= Date.now()) setProgress({});
+  if (etaState.status === "expired" || etaState.updated || progress) {
+    const age = Math.floor(Date.now() / 1000);
+    if (age !== lastLive) {
+      drawStatus();
+      lastLive = age;
+    }
+  }
 }
 setInterval(() => {
   expire();

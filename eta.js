@@ -1,6 +1,34 @@
 // ETA v1 is a complete public snapshot. It contains no device identifiers or coordinates.
 const RoamlineETA = (() => {
-  const maxAge = 15 * 60 * 1000;
+  const duration = (v, fallback) =>
+    (Number.isFinite(v) && v > 0 ? v : fallback) * 60000;
+  function freshness(raw, plan, now = Date.now(), cfg = {}) {
+    if (raw?.active === false) return { status: "off" };
+    if (!raw) return { status: "offline" };
+    if (
+      raw.version !== 1 ||
+      raw.active !== true ||
+      raw.tripId !== plan.tripId ||
+      raw.revision !== plan.revision
+    )
+      return { status: "mismatch" };
+    const updated = instant(raw.updatedAt),
+      expires = instant(raw.expiresAt),
+      maxAge = duration(cfg.ttlMinutes, 25);
+    if (!(
+      updated <= now + 30000 &&
+      updated < expires &&
+      expires - updated <= maxAge
+    ))
+      return { status: "invalid" };
+    if (expires <= now) return { status: "expired" };
+    return {
+      status: "active",
+      updated,
+      expires,
+      delayed: now - updated > duration(cfg.delayMinutes, 15),
+    };
+  }
   const timePattern =
     /^(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
   function instant(value) {
@@ -24,28 +52,11 @@ const RoamlineETA = (() => {
       (minutes % 60 ? (minutes % 60) + "分" : "")
     );
   }
-  function read(raw, plan, now = Date.now()) {
+  function read(raw, plan, now = Date.now(), cfg = {}) {
     const empty = (status) => ({ status, byId: new Map() });
-    if (raw?.active === false) return empty("off");
-    if (!raw) return empty("offline");
-    if (
-      raw.version !== 1 ||
-      raw.active !== true ||
-      raw.tripId !== plan.tripId ||
-      raw.revision !== plan.revision
-    )
-      return empty("mismatch");
-    const updated = instant(raw.updatedAt),
-      expires = instant(raw.expiresAt);
-    if (
-      !(
-        updated <= now + 30000 &&
-        updated < expires &&
-        expires - updated <= maxAge
-      )
-    )
-      return empty("invalid");
-    if (expires <= now) return empty("expired");
+    const live = freshness(raw, plan, now, cfg);
+    if (live.status !== "active") return empty(live.status);
+    const { updated, expires, delayed } = live;
     if (!Array.isArray(raw.arrivals) || raw.arrivals.length > plan.stops.length)
       return empty("invalid");
     const clock = new Intl.DateTimeFormat("en-GB", {
@@ -87,8 +98,14 @@ const RoamlineETA = (() => {
         tone: minutes > 0 ? "late" : minutes < 0 ? "early" : "ontime",
       });
     }
-    return { status: byId.size ? "active" : "empty", updated, expires, byId };
+    return {
+      status: byId.size ? "active" : "empty",
+      updated,
+      expires,
+      delayed,
+      byId,
+    };
   }
-  return { read };
+  return { read, freshness, instant };
 })();
 if (typeof module !== "undefined") module.exports = RoamlineETA;

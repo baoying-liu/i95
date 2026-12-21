@@ -975,3 +975,18 @@ figcaption {
 #body .eventTitle + .event {
   margin-top: 5px;
 }
+#tripStatus {
+  margin: 10px 16px;
+  padding: 10px 13px;
+  background: #e5f5ef;
+  border-left: 3px solid #187767;
+  border-radius: 8px;
+  color: #14584a;
+  font-size: 13px;
+  line-height: 1.6;
+}
+#tripStatus.aged {
+  background: #fff2d8;
+  color: #854a00;
+  border-color: #bb7500;
+}

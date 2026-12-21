@@ -55,7 +55,7 @@ test("expiry, shutdown, wrong revision, invalid source and wrong trip all clear 
     { revision: 3 },
     { version: 2 },
     { updatedAt: "2026-12-25T14:03:00Z" },
-    { expiresAt: "2026-12-25T14:16:00Z" },
+    { expiresAt: "2026-12-25T14:26:00Z" },
     { expiresAt: "not a date" },
     { arrivals: [] },
     { arrivals: null },
@@ -78,4 +78,23 @@ test("reject ambiguous, malformed and duplicate entries", () => {
       check({ arrivals: [base.arrivals[0], entry] }).status,
       "invalid",
     );
+});
+
+test("15 minutes delayed and 25 minutes expired for both feeds", () => {
+  const { freshness } = require("../eta.js");
+  const start = Date.parse(base.updatedAt);
+  const v = { ...base, expiresAt: new Date(start + 25 * 60000).toISOString() };
+  for (const parse of [freshness, read]) {
+    assert.equal(parse(v, plan, start + 900000).delayed, false);
+    assert.equal(parse(v, plan, start + 900001).delayed, true);
+    assert.equal(parse(v, plan, start + 1500000).status, "expired");
+    assert.equal(
+      parse(
+        { ...v, expiresAt: new Date(start + 1500001).toISOString() },
+        plan,
+        start,
+      ).status,
+      "invalid",
+    );
+  }
 });
