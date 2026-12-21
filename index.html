@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>南佛州 → 华盛顿 DC · 圣诞自驾地图</title>
+<meta name="theme-color" content="#fbfaf5"><meta name="description" content="圣诞节一起往北开！看看沿途停靠、充电时间和离你最近的一站。">
+<meta name="robots" content="noindex,nofollow"><meta property="og:title" content="南佛州 → 华盛顿 DC · 圣诞自驾找搭子"><meta property="og:image" content="https://baoying-liu.github.io/i95/img/10.jpg">
+<link rel="icon" href="icon.svg"><link rel="stylesheet" href="lib/leaf.css"><link rel="stylesheet" href="style.css">
+<script src="lib/leaf.js" defer></script><script src="main.js" defer></script>
+</head>
+<body>
+<header><img src="icon.svg" width="43" alt=""><div class="title"><h1 id="title">南佛州 → 华盛顿 DC</h1><div id="subtitle">圣诞自驾 · 2026.12.24 – 12.27</div></div>
+<button id="live"><i></i><span id="liveText">行程动态</span></button>
+<button id="share" aria-label="分享行程"><b data-i="share"></b><span>分享</span></button></header>
+<main>
+<section id="geo" aria-label="互动路线地图">
+<div id="map"></div>
+<div class="toolbar"><button id="locate"><b data-i="loc"></b>我的位置</button><button id="pick"><b data-i="pin"></b>地图选点</button></div>
+<div class="rightbar"><button id="fit" aria-label="查看路线全景" title="路线全景"><b data-i="fit"></b></button><button id="zoomIn" aria-label="放大"><b data-i="plus"></b></button><button id="zoomOut" aria-label="缩小"><b data-i="minus"></b></button><button id="expand" aria-label="切换大地图"><b data-i="expand"></b></button></div>
+<div id="result" hidden role="status"></div>
+<div class="legend"><span class="swatch"></span>计划路线<span id="meLegend" hidden>　<span class="blue"></span>我的位置</span></div>
+</section>
+<aside id="panel">
+<div class="controls">
+<div class="row"><h2>沿途停靠</h2><small>美东时间 · 预计</small><button id="search" aria-label="搜索城市"><b data-i="search"></b></button>
+<button id="ev" aria-pressed="false"><b data-i="bolt"></b>充电点<span id="count"></span></button></div>
+<div id="dates"></div>
+<div id="query" hidden><input id="word" type="search" placeholder="搜城市、州缩写或景点" maxlength="45" autocomplete="off"><button id="done">取消</button></div>
+</div>
+<div id="scroll">
+<div id="notice" hidden></div>
+<div id="list"><p class="info">正在展开美东路线…</p></div>
+<footer><strong id="south">1 月 2 日 · 从 DC 往南开</strong><p>抵达 DC 后的行程还没定。想一起玩、顺路搭一段，欢迎回小红书私信日期和起止城市。</p><button id="about">地图说明与隐私</button><button id="update">检查行程更新</button></footer>
+</div>
+</aside>
+</main>
+<dialog id="detail"><form method="dialog"><button class="close" aria-label="关闭"><b data-i="close"></b></button></form><div id="body"></div></dialog><div id="toast" role="status" hidden></div>
+<noscript>请使用开启 JavaScript 的浏览器打开地图。</noscript>
+</body></html>
