@@ -79,8 +79,8 @@ const RoamlineETA = (() => {
       );
       const time = p.hour + ":" + p.minute;
       const day = p.year + "-" + p.month + "-" + p.day;
-      const planned = plan.startDate.slice(0, 8) + String(s.d).padStart(2, "0");
-      // Compare local calendar minutes. This itinerary only covers December in the US East.
+      const planned = s.date ?? plan.startDate.slice(0, 8) + String(s.d).padStart(2, "0");
+      // Compare local calendar minutes.
       const minutes =
         (Date.parse(day + "T" + time + ":00Z") -
           Date.parse(planned + "T" + s.t + ":00Z")) /

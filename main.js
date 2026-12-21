@@ -175,11 +175,18 @@ function drawNames() {
     );
   });
 }
-const dt = (d) =>
+const travel = new Map([
+  ["drive",["自驾","#1769cb",null]], ["walk",["步行","#078456","2 7"]],
+  ["train",["火车","#7544b5","13 4 2 4"]], ["subway",["地铁","#c63879","9 4"]],
+  ["bus",["公交","#bb5709","4 6"]], ["taxi",["打车","#a67409","15 3"]],
+  ["ferry",["轮渡","#097c91","3 4 10 4"]], ["bicycle",["骑行","#008475","5 4"]],
+  ["flight",["飞机","#4b50c7","12 6"]], ["other",["其他","#606c78","6 5"]]
+]);
+const dt = (d) => typeof d === "string" ? new Date(d+"T12:00:00Z") :
   new Date(
     plan.startDate.slice(0, 8) + String(d).padStart(2, "0") + "T12:00:00Z",
   );
-const md = (d) => dt(d).getUTCMonth() + 1 + "/" + d,
+const md = (d) => dt(d).getUTCMonth() + 1 + "/" + dt(d).getUTCDate(),
   week = (d) => "周" + "日一二三四五六"[dt(d).getUTCDay()];
 const label = (s) => s.city + (s.state === "DC" ? " DC" : "");
 const markers = () =>
@@ -216,6 +223,7 @@ function paintRoute() {
   if (!plan) return;
   plan.route.forEach((line, i) => {
     const on = !selectedDay || days[i] === selectedDay;
+    const dayStops = stops.filter(s => s.d === days[i]);
     const k = passed();
     const geo = progress?.projection;
     if (on && (k >= 0 || geo)) {
@@ -248,6 +256,18 @@ function paintRoute() {
         }).addTo(lines);
       line = line.slice(upto);
       if (line.length < 2) return;
+    }
+    if (dayStops.some(s => travel.has(s.transport))) {
+      const offset = plan.route[i].length - dayStops.length;
+      const start = plan.route[i].length - line.length;
+      for(let j=1;j<line.length;j++){
+        const opt = travel.get(dayStops[j+start-offset]?.transport) ?? travel.get("drive");
+        const points = [line[j-1],line[j]];
+        L.polyline(points,{pane:"route",interactive:false,color:"#fff",weight:7,opacity:on?0.94:0.36}).addTo(lines);
+        L.polyline(points,{pane:"route",interactive:false,color:on?opt[1]:"#83988e",weight:4.5,
+          dashArray:opt[2],opacity:on?0.98:0.45,lineCap:"round"}).addTo(lines);
+      }
+      return;
     }
     for (const [color, weight] of [
       ["#fff", 8],
@@ -543,7 +563,7 @@ function events() {
         "<em>" +
         esc(s.state) +
         "</em></strong><small>" +
-        esc(s.say) +
+        esc([...(s.modes ?? [s.transport]).map(m=>travel.get(m)?.[0]).filter(Boolean), s.say].join(" · ")) +
         '</small><span class="etaCell">' +
         tag(s) +
         "</span></span>" +
@@ -1028,6 +1048,7 @@ function setProgress(v) {
           ? "大致位置 · 约 5–10 公里"
           : "私密位置"
         : "最近经过 " + label(s);
+      if (travel.has(v.transport)) liveStatus += " · " + travel.get(v.transport)[0];
       if (v.mode === "blur")
         L.circle(pt, {
           radius: 8000,
@@ -1107,7 +1128,7 @@ $("live").onclick = () => {
 };
 $("about").onclick = () =>
   modal(
-    '<h2>关于这张路线图</h2><p>各站时间采用行程标注的时区。多日自驾计划供约伴参考，充电站根据电量和路况调整。路线按公开地点重新绘制，起终点和休息区域只标到城市附近，请提前私信确认。</p><p>点击「我的位置」后才会请求一次定位。网页在本机计算直线距离，不保存访客坐标，也不把坐标发给车主。点击结果旁的 × 即可清除蓝点。放大到街道级时，OpenStreetMap 会收到可见地图区域的瓦片请求。托管与地图服务可以看到请求 IP。</p><p>底图来自 <a href="https://www.naturalearthdata.com">Natural Earth</a> 和 <a href="https://www.openstreetmap.org/copyright">OpenStreetMap 贡献者</a>。初版线路由 <a href="https://project-osrm.org/">OSRM</a> 计算，交互地图使用 <a href="https://leafletjs.com/">Leaflet</a>。各站参考照片来自 Wikimedia Commons，作者及许可详见各站详情。</p>',
+    '<h2>关于这张路线图</h2><p>各站时间采用行程标注的时区。多日旅行计划供约伴参考，充电站根据电量和路况调整。路线按公开地点重新绘制，起终点和休息区域只标到城市附近，请提前私信确认。</p><p>点击「我的位置」后才会请求一次定位。网页在本机计算直线距离，不保存访客坐标，也不把坐标发给车主。点击结果旁的 × 即可清除蓝点。放大到街道级时，OpenStreetMap 会收到可见地图区域的瓦片请求。托管与地图服务可以看到请求 IP。</p><p>底图来自 <a href="https://www.naturalearthdata.com">Natural Earth</a> 和 <a href="https://www.openstreetmap.org/copyright">OpenStreetMap 贡献者</a>。初版线路由 <a href="https://project-osrm.org/">OSRM</a> 计算，交互地图使用 <a href="https://leafletjs.com/">Leaflet</a>。各站参考照片来自 Wikimedia Commons，作者及许可详见各站详情。</p>',
   );
 function zoneName() {
   return !plan || plan.timezone === "America/New_York"
@@ -1139,6 +1160,9 @@ function valid(p) {
         Number.isInteger(s.d) &&
         s.d > 0 &&
         s.d <= 31 &&
+        (s.date === undefined || (typeof s.date==="string" && /^\d{4}-\d{2}-\d{2}$/.test(s.date) && Number(s.date.slice(-2)) === s.d)) &&
+        (s.transport === undefined || travel.has(s.transport)) &&
+        (s.modes === undefined || (Array.isArray(s.modes) && s.modes.every(m=>travel.has(m)))) &&
         point([s.lat, s.lng]) &&
         /^([01]\d|2[0-3]):[0-5]\d$/.test(s.t) &&
         (!s.photo || /^[0-9ab]+$/.test(s.photo)) &&
@@ -1149,7 +1173,7 @@ function valid(p) {
     ) &&
     new Set(p.stops.map((s) => s.id)).size === p.stops.length &&
     Array.isArray(p.route) &&
-    p.route.length === new Set(p.stops.map((s) => s.d)).size &&
+    p.route.length === new Set(p.stops.map((s) => s.date ?? s.d)).size &&
     p.route.every((a) => Array.isArray(a) && a.length > 1 && a.every(point))
   );
 }
@@ -1158,15 +1182,16 @@ function apply(p) {
   const scroll = $("scroll").scrollTop,
     detail = $("detail").open && $("etaDetail")?.dataset.stop;
   plan = p;
-  stops = p.stops;
+  stops = p.stops.map(s => s.date ? {...s,d:s.date} : s);
   days = [...new Set(stops.map((s) => s.d))];
   $("title").textContent =
     (stops[0].id === "tamarac" ? "南佛州" : label(stops[0])) +
     " → " +
     (stops.at(-1).id === "washington" ? "华盛顿 DC" : label(stops.at(-1)));
-  document.title = $("title").textContent + " · 自驾地图";
+  const mixed = stops.some(s=>s.transport && s.transport!=="drive" || s.modes?.length);
+  document.title = $("title").textContent + (mixed ? " · 行程地图" : " · 自驾地图");
   $("subtitle").textContent =
-    (tripKey === "i95-2026" ? "圣诞自驾 · " : "自驾 · ") +
+    (mixed ? "多方式出行 · " : tripKey === "i95-2026" ? "圣诞自驾 · " : "自驾 · ") +
     p.startDate.replaceAll("-", ".") +
     " – " +
     md(days.at(-1)).replace("/", ".");

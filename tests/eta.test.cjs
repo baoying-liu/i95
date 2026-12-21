@@ -98,3 +98,9 @@ test("15 minutes delayed and 25 minutes expired for both feeds", () => {
     );
   }
 });
+
+test("Newark return after New Year uses the stop's complete local date", () => {
+  const projection = { ...plan, stops: [{id:"path", d:1, date:"2027-01-01", t:"00:45"}] };
+  const result = read({...base, transport:"train", arrivals:[{stopId:"path",eta:"2027-01-01T05:55:00Z"}]},projection,now);
+  assert.equal(result.byId.get("path").minutes,10);
+});
